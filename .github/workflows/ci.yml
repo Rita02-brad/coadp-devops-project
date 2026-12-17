@@ -6,24 +6,52 @@ on:
   pull_request:
     branches: [main, master]
 
+name: COADP CI Pipeline
+
+on:
+  push:
+    branches:
+      - master
+      - main
+  pull_request:
+    branches:
+      - master
+      - main
+
 jobs:
-  build:
+  build-and-test:
+    name: Build and Test COADP
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: Validate Docker Compose configuration
+        run: docker compose config -q
 
-      - name: Install dependencies
-        run: pip install -r app/requirements.txt
+      - name: Build and start application
+        run: docker compose up -d --build --scale app=3 app redis nginx
 
-      - name: Check Python syntax
-        run: python -m compileall -q app
+      - name: Test application health
+        run: |
+          curl --fail --retry 15 --retry-delay 2 --retry-connrefused http://localhost:8080/health
 
-      - name: Build Docker image
-        run: docker build -t coadp-app:ci ./app
+      - name: Test application endpoint
+        run: |
+          curl --fail http://localhost:8080/
+
+      - name: Test Redis caching
+        run: |
+          FIRST=$(curl --fail http://localhost:8080/cache)
+          echo "$FIRST"
+          echo "$FIRST" | grep -q '"cache_status":"MISS"'
+
+          SECOND=$(curl --fail http://localhost:8080/cache)
+          echo "$SECOND"
+          echo "$SECOND" | grep -q '"cache_status":"HIT"'
+
+      - name: Clean up containers
+        if: always()
+        run: docker compose down -v
+
